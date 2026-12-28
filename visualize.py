@@ -30,6 +30,17 @@ def load_paths(path="paths.csv"):
     return [robots[k] for k in sorted(robots)]
 
 
+def load_events(path="events.csv"):
+    events = []
+    try:
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                events.append((int(row["t"]), int(row["r"]), int(row["c"])))
+    except FileNotFoundError:
+        pass
+    return events
+
+
 def cell_center(r, c):
     return int((c + 0.5) * CELL), int(HEADER + (r + 0.5) * CELL)
 
@@ -69,9 +80,21 @@ def get_pos(path, t, alpha):
     return r1 + (r2 - r1) * alpha, c1 + (c2 - c1) * alpha
 
 
-def render_frame(base, paths, t, alpha):
+def render_frame(base, paths, events, t, alpha):
     frame = base.copy()
     max_t = max(len(p) for p in paths) - 1
+
+    # 돌발 장애물 그리기 (t >= event_t 일 때 등장)
+    replan_notice = False
+    for ev_t, er, ec in events:
+        if t >= ev_t:
+            x1, y1 = ec * CELL, HEADER + er * CELL
+            x2, y2 = x1 + CELL, y1 + CELL
+            cv2.rectangle(frame, (x1 + 5, y1 + 5), (x2 - 5, y2 - 5), (0, 140, 255), -1)
+            cv2.rectangle(frame, (x1 + 5, y1 + 5), (x2 - 5, y2 - 5), (0, 220, 255), 2)
+            cv2.putText(frame, "!", (x1 + 23, y1 + 42), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 3)
+            if t == ev_t or t == ev_t + 1:
+                replan_notice = True
 
     # 지나온 궤적 그리기
     for i, path in enumerate(paths):
@@ -91,19 +114,25 @@ def render_frame(base, paths, t, alpha):
         cv2.circle(frame, (cx, cy), 18, (255, 255, 255), 2)
         cv2.putText(frame, NAMES[i], (cx - 6, cy + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
 
-    status = f"Step t = {min(t, max_t)} / {max_t}   |   R: Replay   Q: Quit"
-    cv2.putText(frame, status, (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (230, 230, 230), 2)
+    status = f"Step t = {min(t, max_t)} / {max_t}"
+    if replan_notice:
+        status += "   [!] OBSTACLE -> REPLANNING!"
+    else:
+        status += "   |   R: Replay   Q: Quit"
+    color_txt = (0, 220, 255) if replan_notice else (230, 230, 230)
+    cv2.putText(frame, status, (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.58, color_txt, 2)
     return frame
 
 
 def main():
     grid = load_map()
     paths = load_paths()
+    events = load_events()
     base = draw_base(grid, paths)
     max_t = max(len(p) for p in paths) - 1
 
     if "nowindow" in sys.argv[1:]:
-        frame = render_frame(base, paths, max_t, 0.0)
+        frame = render_frame(base, paths, events, max_t, 0.0)
         cv2.imwrite("preview.png", frame)
         print("preview.png 저장 완료!", frame.shape)
         return
@@ -113,7 +142,7 @@ def main():
         for t in range(max_t + 1):
             sub = 6 if t < max_t else 1
             for s in range(sub):
-                frame = render_frame(base, paths, t, s / sub)
+                frame = render_frame(base, paths, events, t, s / sub)
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 gif_frames.append(Image.fromarray(rgb))
         # 마지막 도착 장면 1초 정도 유지
@@ -134,7 +163,7 @@ def main():
             steps = SUBSTEPS if t < max_t else 1
             for s in range(steps):
                 alpha = s / SUBSTEPS
-                frame = render_frame(base, paths, t, alpha)
+                frame = render_frame(base, paths, events, t, alpha)
                 cv2.imshow("Multi-AMR Simulator", frame)
                 key = cv2.waitKey(35) & 0xFF
                 if key == ord("q"):

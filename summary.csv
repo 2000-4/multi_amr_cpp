@@ -1,3 +1,3 @@
 method,conflicts,success_rate,steps_a,steps_b,steps_c
-Naive A*,2,0,9,9,10
-Time-Space A*,0,100,9,11,13
+Naive A*,1,0,9,9,10
+Time-Space A*,0,100,11,13,12

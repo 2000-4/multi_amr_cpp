@@ -2,8 +2,10 @@
 #include "GridMap.hpp"
 #include "TrafficManager.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <vector>
 
 int countConflicts(const std::vector<std::vector<Point>>& paths) {
@@ -39,7 +41,7 @@ void saveMapCsv(const GridMap& map, const std::string& filename) {
     std::ofstream out(filename);
     for (int r = 0; r < map.rows(); ++r) {
         for (int c = 0; c < map.cols(); ++c) {
-            out << (map.isWalkable(r, c) ? 0 : 1);
+            out << (map.cellType(r, c) == 1 ? 1 : 0);
             if (c + 1 < map.cols()) out << ',';
         }
         out << '\n';
@@ -56,60 +58,122 @@ void savePathsCsv(const std::vector<std::vector<Point>>& paths, const std::strin
     }
 }
 
-int main() {
+Point posAt(const std::vector<Point>& path, int t) {
+    return (t < static_cast<int>(path.size())) ? path[t] : path.back();
+}
+
+int main(int argc, char* argv[]) {
+    unsigned int baseSeed = (argc > 1) ? static_cast<unsigned int>(std::atoi(argv[1]))
+                                       : std::random_device{}();
+
+    std::vector<Point> starts = {{4, 0}, {4, 9}, {0, 5}};
+    std::vector<Point> goals  = {{4, 9}, {4, 0}, {9, 3}};
+    std::vector<Point> keepClear;
+    keepClear.insert(keepClear.end(), starts.begin(), starts.end());
+    keepClear.insert(keepClear.end(), goals.begin(), goals.end());
+
     GridMap warehouse(10, 10);
+    std::vector<std::vector<Point>> initPaths(3);
+    int eventTime = -1;
+    Point dynamicObs{-1, -1};
+    std::vector<std::vector<Point>> finalPaths(3);
+    bool success = false;
 
-    // 물류 창고 선반(#) 배치
-    for (int r = 1; r <= 7; ++r) {
-        if (r != 4) {
-            warehouse.setObstacle(r, 2);
-            warehouse.setObstacle(r, 6);
+    // 유효한 랜덤 지도 + 돌발 장애물 재계획 성공할 때까지 시드 탐색
+    for (unsigned int attempt = 0; attempt < 200; ++attempt) {
+        unsigned int seed = baseSeed + attempt;
+        warehouse.generateRandom(0.22, seed, keepClear);
+
+        ReservationTable table;
+        bool initOk = true;
+        for (int i = 0; i < 3; ++i) {
+            initPaths[i] = TimeSpaceAStar::findPath(warehouse, table, starts[i], goals[i]);
+            if (initPaths[i].empty()) {
+                initOk = false;
+                break;
+            }
+            table.reservePath(initPaths[i]);
         }
+        if (!initOk || initPaths[0].size() < 6) continue;
+
+        // 주행 중 t = 3~4 시점에 로봇 A 앞 2칸 위치에 돌발 장애물 생성
+        int tEvent = std::min(4, static_cast<int>(initPaths[0].size()) - 3);
+        Point obs = initPaths[0][tEvent + 1];
+
+        // 다른 로봇이 그 순간에 이미 밟고 있거나 목적지인 칸은 제외
+        bool busy = false;
+        for (int i = 0; i < 3; ++i) {
+            if (posAt(initPaths[i], tEvent) == obs || goals[i] == obs) {
+                busy = true;
+                break;
+            }
+        }
+        if (busy) continue;
+
+        // 돌발 장애물 배치 후, tEvent 시점 위치에서 실시간 재계획(Replanning)
+        warehouse.setObstacle(obs.r, obs.c, 2);
+        ReservationTable replanTable;
+        std::vector<std::vector<Point>> tailPaths(3);
+        bool replanOk = true;
+        for (int i = 0; i < 3; ++i) {
+            Point curPos = posAt(initPaths[i], tEvent);
+            tailPaths[i] = TimeSpaceAStar::findPath(warehouse, replanTable, curPos, goals[i], tEvent);
+            if (tailPaths[i].empty()) {
+                replanOk = false;
+                break;
+            }
+            replanTable.reservePath(tailPaths[i], tEvent);
+        }
+        if (!replanOk) continue;
+
+        // [0 .. tEvent-1] + [tEvent .. end] 경로 합치기
+        for (int i = 0; i < 3; ++i) {
+            finalPaths[i].clear();
+            for (int t = 0; t < tEvent; ++t) {
+                finalPaths[i].push_back(posAt(initPaths[i], t));
+            }
+            finalPaths[i].insert(finalPaths[i].end(), tailPaths[i].begin(), tailPaths[i].end());
+        }
+
+        eventTime = tEvent;
+        dynamicObs = obs;
+        success = true;
+        std::cout << "랜덤 지도 시드: " << seed << "\n";
+        break;
     }
-    warehouse.setObstacle(2, 4);
-    warehouse.setObstacle(3, 4);
-    warehouse.setObstacle(6, 4);
-    warehouse.setObstacle(7, 4);
 
-    // 로봇 3대 시나리오
-    Point startA{4, 0}, goalA{4, 9};
-    Point startB{4, 9}, goalB{4, 0};
-    Point startC{0, 5}, goalC{9, 3};
+    if (!success) {
+        std::cout << "유효한 랜덤 지도를 찾지 못했습니다.\n";
+        return 1;
+    }
 
-    // 1) 제어 없음: 개별 A*만 사용
-    auto naiveA = AStarPlanner::findPath(warehouse, startA, goalA);
-    auto naiveB = AStarPlanner::findPath(warehouse, startB, goalB);
-    auto naiveC = AStarPlanner::findPath(warehouse, startC, goalC);
+    // 비교용 제어 없음(Naive A*) 경로 (고정 선반만 고려)
+    GridMap staticMap = warehouse;
+    staticMap.setObstacle(dynamicObs.r, dynamicObs.c, 0);
+    auto naiveA = AStarPlanner::findPath(staticMap, starts[0], goals[0]);
+    auto naiveB = AStarPlanner::findPath(staticMap, starts[1], goals[1]);
+    auto naiveC = AStarPlanner::findPath(staticMap, starts[2], goals[2]);
     int naiveConflicts = countConflicts({naiveA, naiveB, naiveC});
+    int safeConflicts = countConflicts(finalPaths);
 
-    // 2) 교통 제어 적용: Time-Space A* + 예약 테이블
-    ReservationTable table;
-    auto pathA = TimeSpaceAStar::findPath(warehouse, table, startA, goalA);
-    table.reservePath(pathA);
-
-    auto pathB = TimeSpaceAStar::findPath(warehouse, table, startB, goalB);
-    table.reservePath(pathB);
-
-    auto pathC = TimeSpaceAStar::findPath(warehouse, table, startC, goalC);
-    table.reservePath(pathC);
-    int safeConflicts = countConflicts({pathA, pathB, pathC});
-
+    std::cout << "돌발 장애물 등장: t=" << eventTime << " 위치=(" << dynamicObs.r << ", " << dynamicObs.c << ")\n";
     std::cout << "제어 없음 충돌 횟수: " << naiveConflicts << "회\n";
-    std::cout << "제어 적용 충돌 횟수: " << safeConflicts << "회\n";
-    std::cout << "로봇 A 스텝: " << (pathA.size() - 1) << "칸\n";
-    std::cout << "로봇 B 스텝: " << (pathB.size() - 1) << "칸\n";
-    std::cout << "로봇 C 스텝: " << (pathC.size() - 1) << "칸\n";
+    std::cout << "재계획 + 교통제어 충돌 횟수: " << safeConflicts << "회\n";
+    std::cout << "로봇 A/B/C 총 스텝: " << (finalPaths[0].size() - 1) << " / "
+              << (finalPaths[1].size() - 1) << " / " << (finalPaths[2].size() - 1) << "\n";
 
     saveMapCsv(warehouse, "map.csv");
-    savePathsCsv({pathA, pathB, pathC}, "paths.csv");
+    savePathsCsv(finalPaths, "paths.csv");
+
+    std::ofstream evOut("events.csv");
+    evOut << "t,r,c\n" << eventTime << "," << dynamicObs.r << "," << dynamicObs.c << "\n";
 
     std::ofstream sumOut("summary.csv");
     sumOut << "method,conflicts,success_rate,steps_a,steps_b,steps_c\n";
     sumOut << "Naive A*," << naiveConflicts << ",0,"
            << (naiveA.size() - 1) << "," << (naiveB.size() - 1) << "," << (naiveC.size() - 1) << "\n";
     sumOut << "Time-Space A*," << safeConflicts << ",100,"
-           << (pathA.size() - 1) << "," << (pathB.size() - 1) << "," << (pathC.size() - 1) << "\n";
+           << (finalPaths[0].size() - 1) << "," << (finalPaths[1].size() - 1) << "," << (finalPaths[2].size() - 1) << "\n";
 
-    std::cout << "map.csv, paths.csv, summary.csv 저장 완료!\n";
     return 0;
 }
