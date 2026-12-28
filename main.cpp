@@ -130,13 +130,19 @@ int main(int argc, char* argv[]) {
         }
         if (busy) continue;
 
-        // tEvent 시점: 돌발 장애물 등장 + 배터리 20% 이하 로봇은 가장 가까운 충전소로 목적지 변경
+        // tEvent 시점: 돌발 장애물 등장 + 충전소까지 필요한 배터리(거리*5% + 여유 10%) 부족 시 복귀
         warehouse.setObstacle(obs.r, obs.c, 2);
+        const int BATTERY_PER_STEP = 5;
+        const int SAFETY_MARGIN = 10;
         std::vector<Point> targetGoals = goals;
         for (int i = 0; i < 3; ++i) {
-            int batAtEvent = std::max(0, initBattery[i] - tEvent * 5);
-            if (batAtEvent <= 20) {
-                targetGoals[i] = nearestCharger(posAt(initPaths[i], tEvent), chargers);
+            Point curPos = posAt(initPaths[i], tEvent);
+            Point chg = nearestCharger(curPos, chargers);
+            int distToCharger = std::abs(curPos.r - chg.r) + std::abs(curPos.c - chg.c);
+            int neededBattery = distToCharger * BATTERY_PER_STEP + SAFETY_MARGIN;
+            int batAtEvent = std::max(0, initBattery[i] - tEvent * BATTERY_PER_STEP);
+            if (batAtEvent <= neededBattery) {
+                targetGoals[i] = chg;
             }
         }
 
@@ -184,8 +190,13 @@ int main(int argc, char* argv[]) {
     int safeConflicts = countConflicts(finalPaths);
 
     std::cout << "돌발 장애물 등장: t=" << eventTime << " 위치=(" << dynamicObs.r << ", " << dynamicObs.c << ")\n";
-    std::cout << "로봇 B 배터리 20% 이하 감지 -> 가장 가까운 충전소 ("
-              << activeGoals[1].r << ", " << activeGoals[1].c << ") 복귀!\n";
+    for (int i = 0; i < 3; ++i) {
+        if (activeGoals[i] != goals[i]) {
+            std::cout << "로봇 " << static_cast<char>('A' + i)
+                      << " 충전 필요(거리 기반 계산) -> 가장 가까운 충전소 ("
+                      << activeGoals[i].r << ", " << activeGoals[i].c << ") 복귀!\n";
+        }
+    }
     std::cout << "제어 없음 충돌 횟수: " << naiveConflicts << "회\n";
     std::cout << "재계획 + 교통제어 충돌 횟수: " << safeConflicts << "회\n";
 
