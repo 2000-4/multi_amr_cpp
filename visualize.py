@@ -41,18 +41,39 @@ def load_events(path="events.csv"):
     return events
 
 
+def load_chargers(path="chargers.csv"):
+    chargers = []
+    try:
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                chargers.append((int(row["r"]), int(row["c"])))
+    except FileNotFoundError:
+        pass
+    return chargers
+
+
+def load_status(path="robot_status.csv"):
+    status = {}
+    try:
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                rid = int(row["robot_id"])
+                t = int(row["t"])
+                status.setdefault(rid, {})[t] = (int(row["battery"]), row["state"])
+    except FileNotFoundError:
+        pass
+    return status
+
+
 def cell_center(r, c):
     return int((c + 0.5) * CELL), int(HEADER + (r + 0.5) * CELL)
 
 
-def draw_base(grid, paths):
+def draw_base(grid, paths, chargers):
     rows, cols = len(grid), len(grid[0])
     img = np.full((HEADER + rows * CELL, cols * CELL, 3), (36, 38, 42), dtype=np.uint8)
-
-    # 상단 바
     cv2.rectangle(img, (0, 0), (cols * CELL, HEADER), (24, 26, 30), -1)
 
-    # 격자선 & 선반
     for r in range(rows):
         for c in range(cols):
             x1, y1 = c * CELL, HEADER + r * CELL
@@ -62,9 +83,18 @@ def draw_base(grid, paths):
                 cv2.rectangle(img, (x1 + 4, y1 + 4), (x2 - 4, y2 - 4), (100, 105, 115), -1)
                 cv2.rectangle(img, (x1 + 4, y1 + 4), (x2 - 4, y2 - 4), (140, 145, 155), 2)
 
-    # 목적지(G) 표시
+    # 충전소 표시
+    for cr, cc in chargers:
+        cx, cy = cell_center(cr, cc)
+        cv2.rectangle(img, (cx - 22, cy - 22), (cx + 22, cy + 22), (0, 200, 255), 2)
+        cv2.putText(img, "CHG", (cx - 16, cy + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 255), 1)
+
+    # 최종 목표지 표시 (충전소가 아닌 경우만 G 표시)
+    charger_set = set(chargers)
     for i, path in enumerate(paths):
         gr, gc = path[-1]
+        if (gr, gc) in charger_set:
+            continue
         gx, gy = cell_center(gr, gc)
         cv2.rectangle(img, (gx - 18, gy - 18), (gx + 18, gy + 18), COLORS[i % len(COLORS)], 2)
         cv2.putText(img, f"G{NAMES[i]}", (gx - 14, gy + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, COLORS[i % len(COLORS)], 1)
@@ -80,11 +110,10 @@ def get_pos(path, t, alpha):
     return r1 + (r2 - r1) * alpha, c1 + (c2 - c1) * alpha
 
 
-def render_frame(base, paths, events, t, alpha):
+def render_frame(base, paths, events, status_map, t, alpha):
     frame = base.copy()
     max_t = max(len(p) for p in paths) - 1
 
-    # 돌발 장애물 그리기 (t >= event_t 일 때 등장)
     replan_notice = False
     for ev_t, er, ec in events:
         if t >= ev_t:
@@ -96,7 +125,6 @@ def render_frame(base, paths, events, t, alpha):
             if t == ev_t or t == ev_t + 1:
                 replan_notice = True
 
-    # 지나온 궤적 그리기
     for i, path in enumerate(paths):
         color = COLORS[i % len(COLORS)]
         limit = min(t + 1, len(path) - 1)
@@ -105,22 +133,35 @@ def render_frame(base, paths, events, t, alpha):
             p2 = cell_center(*path[k + 1])
             cv2.line(frame, p1, p2, color, 2)
 
-    # 로봇 본체 그리기
+    low_bat_notice = False
     for i, path in enumerate(paths):
         color = COLORS[i % len(COLORS)]
         r, c = get_pos(path, t, alpha)
         cx, cy = int((c + 0.5) * CELL), int(HEADER + (r + 0.5) * CELL)
-        cv2.circle(frame, (cx, cy), 18, color, -1)
-        cv2.circle(frame, (cx, cy), 18, (255, 255, 255), 2)
-        cv2.putText(frame, NAMES[i], (cx - 6, cy + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
 
-    status = f"Step t = {min(t, max_t)} / {max_t}"
+        bat, st = status_map.get(i, {}).get(min(t, max_t), (100, "MOVE"))
+        if st == "LOW_BAT":
+            low_bat_notice = True
+            border_color = (0, 215, 255)
+        elif st == "CHARGING":
+            border_color = (0, 255, 180)
+        else:
+            border_color = (255, 255, 255)
+
+        cv2.circle(frame, (cx, cy), 18, color, -1)
+        cv2.circle(frame, (cx, cy), 18, border_color, 2)
+        cv2.putText(frame, NAMES[i], (cx - 6, cy + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+        cv2.putText(frame, f"{bat}%", (cx - 16, cy - 22), cv2.FONT_HERSHEY_SIMPLEX, 0.4, border_color, 1)
+
+    status = f"t={min(t, max_t)}/{max_t}"
     if replan_notice:
-        status += "   [!] OBSTACLE -> REPLANNING!"
+        status += "  [!] OBSTACLE + REPLAN"
+    elif low_bat_notice:
+        status += "  [B] LOW BAT -> CHARGER"
     else:
-        status += "   |   R: Replay   Q: Quit"
-    color_txt = (0, 220, 255) if replan_notice else (230, 230, 230)
-    cv2.putText(frame, status, (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.58, color_txt, 2)
+        status += "  |  R: Replay  Q: Quit"
+    color_txt = (0, 220, 255) if (replan_notice or low_bat_notice) else (230, 230, 230)
+    cv2.putText(frame, status, (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color_txt, 2)
     return frame
 
 
@@ -128,11 +169,13 @@ def main():
     grid = load_map()
     paths = load_paths()
     events = load_events()
-    base = draw_base(grid, paths)
+    chargers = load_chargers()
+    status_map = load_status()
+    base = draw_base(grid, paths, chargers)
     max_t = max(len(p) for p in paths) - 1
 
     if "nowindow" in sys.argv[1:]:
-        frame = render_frame(base, paths, events, max_t, 0.0)
+        frame = render_frame(base, paths, events, status_map, max_t, 0.0)
         cv2.imwrite("preview.png", frame)
         print("preview.png 저장 완료!", frame.shape)
         return
@@ -142,10 +185,9 @@ def main():
         for t in range(max_t + 1):
             sub = 6 if t < max_t else 1
             for s in range(sub):
-                frame = render_frame(base, paths, events, t, s / sub)
+                frame = render_frame(base, paths, events, status_map, t, s / sub)
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 gif_frames.append(Image.fromarray(rgb))
-        # 마지막 도착 장면 1초 정도 유지
         gif_frames.extend([gif_frames[-1]] * 12)
         gif_frames[0].save(
             "multi_amr_demo.gif",
@@ -163,7 +205,7 @@ def main():
             steps = SUBSTEPS if t < max_t else 1
             for s in range(steps):
                 alpha = s / SUBSTEPS
-                frame = render_frame(base, paths, events, t, alpha)
+                frame = render_frame(base, paths, events, status_map, t, alpha)
                 cv2.imshow("Multi-AMR Simulator", frame)
                 key = cv2.waitKey(35) & 0xFF
                 if key == ord("q"):
@@ -174,7 +216,6 @@ def main():
         if quit_flag:
             break
 
-        # 도착 후 R 누르면 다시 재생, Q 누르면 종료
         while True:
             key = cv2.waitKey(0) & 0xFF
             if key == ord("r"):

@@ -2,10 +2,12 @@
 #include "GridMap.hpp"
 #include "TrafficManager.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <string>
 #include <vector>
 
 int countConflicts(const std::vector<std::vector<Point>>& paths) {
@@ -62,24 +64,41 @@ Point posAt(const std::vector<Point>& path, int t) {
     return (t < static_cast<int>(path.size())) ? path[t] : path.back();
 }
 
+Point nearestCharger(Point p, const std::vector<Point>& chargers) {
+    Point best = chargers[0];
+    int bestDist = 1e9;
+    for (const auto& ch : chargers) {
+        int d = std::abs(p.r - ch.r) + std::abs(p.c - ch.c);
+        if (d < bestDist) {
+            bestDist = d;
+            best = ch;
+        }
+    }
+    return best;
+}
+
 int main(int argc, char* argv[]) {
     unsigned int baseSeed = (argc > 1) ? static_cast<unsigned int>(std::atoi(argv[1]))
                                        : std::random_device{}();
 
-    std::vector<Point> starts = {{4, 0}, {4, 9}, {0, 5}};
-    std::vector<Point> goals  = {{4, 9}, {4, 0}, {9, 3}};
+    std::vector<Point> starts   = {{4, 0}, {4, 9}, {0, 5}};
+    std::vector<Point> goals    = {{4, 9}, {4, 0}, {9, 3}};
+    std::vector<Point> chargers = {{0, 9}, {9, 0}};
+    std::vector<int> initBattery = {85, 35, 90};  // 로봇 B는 35%로 시작 -> 이동 중 20% 이하 도달!
+
     std::vector<Point> keepClear;
     keepClear.insert(keepClear.end(), starts.begin(), starts.end());
     keepClear.insert(keepClear.end(), goals.begin(), goals.end());
+    keepClear.insert(keepClear.end(), chargers.begin(), chargers.end());
 
     GridMap warehouse(10, 10);
     std::vector<std::vector<Point>> initPaths(3);
     int eventTime = -1;
     Point dynamicObs{-1, -1};
+    std::vector<Point> activeGoals = goals;
     std::vector<std::vector<Point>> finalPaths(3);
     bool success = false;
 
-    // 유효한 랜덤 지도 + 돌발 장애물 재계획 성공할 때까지 시드 탐색
     for (unsigned int attempt = 0; attempt < 200; ++attempt) {
         unsigned int seed = baseSeed + attempt;
         warehouse.generateRandom(0.22, seed, keepClear);
@@ -96,11 +115,9 @@ int main(int argc, char* argv[]) {
         }
         if (!initOk || initPaths[0].size() < 6) continue;
 
-        // 주행 중 t = 3~4 시점에 로봇 A 앞 2칸 위치에 돌발 장애물 생성
         int tEvent = std::min(4, static_cast<int>(initPaths[0].size()) - 3);
         Point obs = initPaths[0][tEvent + 1];
 
-        // 다른 로봇이 그 순간에 이미 밟고 있거나 목적지인 칸은 제외
         bool busy = false;
         for (int i = 0; i < 3; ++i) {
             if (posAt(initPaths[i], tEvent) == obs || goals[i] == obs) {
@@ -108,16 +125,27 @@ int main(int argc, char* argv[]) {
                 break;
             }
         }
+        for (const auto& ch : chargers) {
+            if (ch == obs) busy = true;
+        }
         if (busy) continue;
 
-        // 돌발 장애물 배치 후, tEvent 시점 위치에서 실시간 재계획(Replanning)
+        // tEvent 시점: 돌발 장애물 등장 + 배터리 20% 이하 로봇은 가장 가까운 충전소로 목적지 변경
         warehouse.setObstacle(obs.r, obs.c, 2);
+        std::vector<Point> targetGoals = goals;
+        for (int i = 0; i < 3; ++i) {
+            int batAtEvent = std::max(0, initBattery[i] - tEvent * 5);
+            if (batAtEvent <= 20) {
+                targetGoals[i] = nearestCharger(posAt(initPaths[i], tEvent), chargers);
+            }
+        }
+
         ReservationTable replanTable;
         std::vector<std::vector<Point>> tailPaths(3);
         bool replanOk = true;
         for (int i = 0; i < 3; ++i) {
             Point curPos = posAt(initPaths[i], tEvent);
-            tailPaths[i] = TimeSpaceAStar::findPath(warehouse, replanTable, curPos, goals[i], tEvent);
+            tailPaths[i] = TimeSpaceAStar::findPath(warehouse, replanTable, curPos, targetGoals[i], tEvent);
             if (tailPaths[i].empty()) {
                 replanOk = false;
                 break;
@@ -126,7 +154,6 @@ int main(int argc, char* argv[]) {
         }
         if (!replanOk) continue;
 
-        // [0 .. tEvent-1] + [tEvent .. end] 경로 합치기
         for (int i = 0; i < 3; ++i) {
             finalPaths[i].clear();
             for (int t = 0; t < tEvent; ++t) {
@@ -135,6 +162,7 @@ int main(int argc, char* argv[]) {
             finalPaths[i].insert(finalPaths[i].end(), tailPaths[i].begin(), tailPaths[i].end());
         }
 
+        activeGoals = targetGoals;
         eventTime = tEvent;
         dynamicObs = obs;
         success = true;
@@ -147,7 +175,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 비교용 제어 없음(Naive A*) 경로 (고정 선반만 고려)
     GridMap staticMap = warehouse;
     staticMap.setObstacle(dynamicObs.r, dynamicObs.c, 0);
     auto naiveA = AStarPlanner::findPath(staticMap, starts[0], goals[0]);
@@ -157,16 +184,52 @@ int main(int argc, char* argv[]) {
     int safeConflicts = countConflicts(finalPaths);
 
     std::cout << "돌발 장애물 등장: t=" << eventTime << " 위치=(" << dynamicObs.r << ", " << dynamicObs.c << ")\n";
+    std::cout << "로봇 B 배터리 20% 이하 감지 -> 가장 가까운 충전소 ("
+              << activeGoals[1].r << ", " << activeGoals[1].c << ") 복귀!\n";
     std::cout << "제어 없음 충돌 횟수: " << naiveConflicts << "회\n";
     std::cout << "재계획 + 교통제어 충돌 횟수: " << safeConflicts << "회\n";
-    std::cout << "로봇 A/B/C 총 스텝: " << (finalPaths[0].size() - 1) << " / "
-              << (finalPaths[1].size() - 1) << " / " << (finalPaths[2].size() - 1) << "\n";
 
     saveMapCsv(warehouse, "map.csv");
     savePathsCsv(finalPaths, "paths.csv");
 
     std::ofstream evOut("events.csv");
     evOut << "t,r,c\n" << eventTime << "," << dynamicObs.r << "," << dynamicObs.c << "\n";
+
+    std::ofstream chgOut("chargers.csv");
+    chgOut << "r,c\n";
+    for (const auto& ch : chargers) {
+        chgOut << ch.r << "," << ch.c << "\n";
+    }
+
+    // 시간대별 배터리 및 상태 기록
+    int maxT = 0;
+    for (const auto& p : finalPaths) maxT = std::max(maxT, static_cast<int>(p.size()));
+    std::ofstream stOut("robot_status.csv");
+    stOut << "robot_id,t,battery,state\n";
+    for (int i = 0; i < 3; ++i) {
+        int bat = initBattery[i];
+        for (int t = 0; t < maxT; ++t) {
+            std::string state = "MOVE";
+            bool atGoal = (t >= static_cast<int>(finalPaths[i].size()) - 1);
+            bool isChargingTarget = (activeGoals[i] != goals[i]);
+            if (atGoal) {
+                if (isChargingTarget) {
+                    bat = std::min(100, bat + 10);
+                    state = "CHARGING";
+                } else {
+                    state = "DONE";
+                }
+            } else {
+                if (t > 0 && posAt(finalPaths[i], t) != posAt(finalPaths[i], t - 1)) {
+                    bat = std::max(5, bat - 5);
+                }
+                if (t >= eventTime && isChargingTarget) {
+                    state = "LOW_BAT";
+                }
+            }
+            stOut << i << "," << t << "," << bat << "," << state << "\n";
+        }
+    }
 
     std::ofstream sumOut("summary.csv");
     sumOut << "method,conflicts,success_rate,steps_a,steps_b,steps_c\n";

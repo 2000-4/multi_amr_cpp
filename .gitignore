@@ -8,6 +8,8 @@ build/
 map.csv
 paths.csv
 events.csv
+chargers.csv
+robot_status.csv
 summary.csv
 preview.png
 __pycache__/
