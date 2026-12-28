@@ -64,14 +64,15 @@ Point posAt(const std::vector<Point>& path, int t) {
     return (t < static_cast<int>(path.size())) ? path[t] : path.back();
 }
 
-Point nearestCharger(Point p, const std::vector<Point>& chargers) {
-    Point best = chargers[0];
+Point nearestAvailableCharger(Point p, const std::vector<Point>& chargers, const std::vector<bool>& used) {
+    Point best{-1, -1};
     int bestDist = 1e9;
-    for (const auto& ch : chargers) {
-        int d = std::abs(p.r - ch.r) + std::abs(p.c - ch.c);
+    for (size_t i = 0; i < chargers.size(); ++i) {
+        if (used[i]) continue;
+        int d = std::abs(p.r - chargers[i].r) + std::abs(p.c - chargers[i].c);
         if (d < bestDist) {
             bestDist = d;
-            best = ch;
+            best = chargers[i];
         }
     }
     return best;
@@ -135,14 +136,19 @@ int main(int argc, char* argv[]) {
         const int BATTERY_PER_STEP = 5;
         const int SAFETY_MARGIN = 10;
         std::vector<Point> targetGoals = goals;
+        std::vector<bool> chargerUsed(chargers.size(), false);
         for (int i = 0; i < 3; ++i) {
             Point curPos = posAt(initPaths[i], tEvent);
-            Point chg = nearestCharger(curPos, chargers);
+            Point chg = nearestAvailableCharger(curPos, chargers, chargerUsed);
+            if (chg.r == -1) continue;
             int distToCharger = std::abs(curPos.r - chg.r) + std::abs(curPos.c - chg.c);
             int neededBattery = distToCharger * BATTERY_PER_STEP + SAFETY_MARGIN;
             int batAtEvent = std::max(0, initBattery[i] - tEvent * BATTERY_PER_STEP);
             if (batAtEvent <= neededBattery) {
                 targetGoals[i] = chg;
+                for (size_t cIdx = 0; cIdx < chargers.size(); ++cIdx) {
+                    if (chargers[cIdx] == chg) chargerUsed[cIdx] = true;
+                }
             }
         }
 
