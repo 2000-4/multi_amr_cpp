@@ -143,7 +143,13 @@ int main(int argc, char* argv[]) {
             if (chg.r == -1) continue;
             int distToCharger = std::abs(curPos.r - chg.r) + std::abs(curPos.c - chg.c);
             int neededBattery = distToCharger * BATTERY_PER_STEP + SAFETY_MARGIN;
-            int batAtEvent = std::max(0, initBattery[i] - tEvent * BATTERY_PER_STEP);
+            int movedSteps = 0;
+            for (int t = 1; t <= tEvent; ++t) {
+                if (posAt(initPaths[i], t) != posAt(initPaths[i], t - 1)) {
+                    ++movedSteps;
+                }
+            }
+            int batAtEvent = std::max(0, initBattery[i] - movedSteps * BATTERY_PER_STEP);
             if (batAtEvent <= neededBattery) {
                 targetGoals[i] = chg;
                 for (size_t cIdx = 0; cIdx < chargers.size(); ++cIdx) {
