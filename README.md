@@ -14,6 +14,9 @@
 
 ![Benchmark Comparison](benchmark.png)
 
+### 8대 동시 주행 통행량·병목 히트맵 (`fleet_heatmap.cpp`)
+![8-Robot Traffic Heatmap](heatmap.png)
+
 | 테스트 조건 | 작업 완료율 | 충돌 / 데드락 횟수 | 로봇별 스텝 (A / B / C) |
 | --- | --- | --- | --- |
 | 기본 A*만 적용 (제어 없음) | 0% (실패) | 2회 | 9 / 9 / 10 |
@@ -26,9 +29,11 @@
 - `GridMap.hpp` : 2D 창고 격자 지도 (`0`: 이동 가능, `1`: 선반/장애물)
 - `AStar.hpp` : 8방향(직진 `10`, 대각선 `14`) 및 모서리 스침 방지 조건을 적용한 단일 로봇 최단 경로 탐색기
 - `TrafficManager.hpp` : 시간 축(`t`)과 제자리 대기(`0, 0`)를 포함한 `TimeSpaceAStar` 및 `ReservationTable`
-- `main.cpp` : 제어 전/후 충돌 횟수 비교 및 `map.csv`, `paths.csv`, `summary.csv` 생성
+- `main.cpp` : 제어 전/후 충돌 횟수 비교, 랜덤 지도·돌발 장애물 재계획·충전소 복귀 시뮬레이션
+- `fleet_heatmap.cpp` : 로봇 8대 동시 주행 시뮬레이션 및 통행량(`traffic_map.csv`), 대기(`wait_map.csv`) 로그 생성
 - `visualize.py` : `OpenCV`를 이용해 로봇 3대의 이동·회피 애니메이션 및 `multi_amr_demo.gif` 생성
 - `analyze.py` : `Pandas`/`Matplotlib`으로 전/후 비교 그래프(`benchmark.png`) 생성
+- `heatmap.py` : `Matplotlib`으로 8대 동시 주행 통행량 및 병목 히트맵(`heatmap.png`) 생성
 
 ---
 
