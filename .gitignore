@@ -1,6 +1,7 @@
 # 빌드 결과물
 amr_demo
 amr_fleet
+amr_tasks
 *.o
 *.out
 build/

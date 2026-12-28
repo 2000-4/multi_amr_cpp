@@ -30,6 +30,7 @@
 - `AStar.hpp` : 8방향(직진 `10`, 대각선 `14`) 및 모서리 스침 방지 조건을 적용한 단일 로봇 최단 경로 탐색기
 - `TrafficManager.hpp` : 시간 축(`t`)과 제자리 대기(`0, 0`)를 포함한 `TimeSpaceAStar` 및 `ReservationTable`
 - `main.cpp` : 제어 전/후 충돌 횟수 비교, 랜덤 지도·돌발 장애물 재계획·충전소 복귀 시뮬레이션
+- `task_allocation.cpp` : 6개 물류 주문(Pick→Drop)을 가장 가까운 유휴 로봇 3대에게 자동 배정 및 연속 처리
 - `fleet_heatmap.cpp` : 로봇 8대 동시 주행 시뮬레이션 및 통행량(`traffic_map.csv`), 대기(`wait_map.csv`) 로그 생성
 - `visualize.py` : `OpenCV`를 이용해 로봇 3대의 이동·회피 애니메이션 및 `multi_amr_demo.gif` 생성
 - `analyze.py` : `Pandas`/`Matplotlib`으로 전/후 비교 그래프(`benchmark.png`) 생성
