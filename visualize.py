@@ -2,6 +2,7 @@ import csv
 import sys
 import cv2
 import numpy as np
+from PIL import Image
 
 CELL = 60
 HEADER = 50
@@ -105,6 +106,26 @@ def main():
         frame = render_frame(base, paths, max_t, 0.0)
         cv2.imwrite("preview.png", frame)
         print("preview.png 저장 완료!", frame.shape)
+        return
+
+    if "gif" in sys.argv[1:]:
+        gif_frames = []
+        for t in range(max_t + 1):
+            sub = 6 if t < max_t else 1
+            for s in range(sub):
+                frame = render_frame(base, paths, t, s / sub)
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                gif_frames.append(Image.fromarray(rgb))
+        # 마지막 도착 장면 1초 정도 유지
+        gif_frames.extend([gif_frames[-1]] * 12)
+        gif_frames[0].save(
+            "multi_amr_demo.gif",
+            save_all=True,
+            append_images=gif_frames[1:],
+            duration=65,
+            loop=0,
+        )
+        print(f"multi_amr_demo.gif 저장 완료! (총 {len(gif_frames)} 프레임)")
         return
 
     while True:
