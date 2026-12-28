@@ -1,0 +1,11 @@
+# 빌드 결과물
+amr_demo
+*.o
+*.out
+build/
+
+# 실행 시 생성되는 임시 파일
+map.csv
+paths.csv
+preview.png
+__pycache__/
