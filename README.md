@@ -17,6 +17,9 @@
 ### 8대 동시 주행 통행량·병목 히트맵 (`fleet_heatmap.cpp`)
 ![8-Robot Traffic Heatmap](heatmap.png)
 
+### 작업 할당 및 6건 연속 배달 데모 (`task_allocation.cpp`)
+![Task Allocation Demo](task_demo.gif)
+
 | 테스트 조건 | 작업 완료율 | 충돌 / 데드락 횟수 | 로봇별 스텝 (A / B / C) |
 | --- | --- | --- | --- |
 | 기본 A*만 적용 (제어 없음) | 0% (실패) | 2회 | 9 / 9 / 10 |

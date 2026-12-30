@@ -199,15 +199,16 @@ def main():
                 frame = render_frame(base, paths, events, status_map, t, s / sub)
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 gif_frames.append(Image.fromarray(rgb))
+        gif_name = next((arg for arg in sys.argv[1:] if arg.endswith(".gif")), "multi_amr_demo.gif")
         gif_frames.extend([gif_frames[-1]] * 12)
         gif_frames[0].save(
-            "multi_amr_demo.gif",
+            gif_name,
             save_all=True,
             append_images=gif_frames[1:],
             duration=65,
             loop=0,
         )
-        print(f"multi_amr_demo.gif 저장 완료! (총 {len(gif_frames)} 프레임)")
+        print(f"{gif_name} 저장 완료! (총 {len(gif_frames)} 프레임)")
         return
 
     while True:

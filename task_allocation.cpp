@@ -181,5 +181,9 @@ int main() {
         }
     }
 
+    std::ofstream("events.csv") << "t,r,c\n";
+    std::ofstream("chargers.csv") << "r,c\n";
+    std::ofstream("robot_status.csv") << "robot_id,t,battery,state\n";
+
     return 0;
 }
