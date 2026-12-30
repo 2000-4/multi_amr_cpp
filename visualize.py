@@ -9,11 +9,16 @@ HEADER = 50
 SUBSTEPS = 12
 
 COLORS = [
-    (255, 140, 40),   # Robot A: 파랑
-    (60, 80, 255),    # Robot B: 빨강
-    (60, 210, 90),    # Robot C: 초록
+    (255, 140, 40),   # A: 파랑
+    (60, 80, 255),    # B: 빨강
+    (60, 210, 90),    # C: 초록
+    (0, 215, 255),    # D: 노랑
+    (255, 100, 220),  # E: 보라
+    (220, 220, 60),   # F: 하늘
+    (80, 165, 255),   # G: 주황
+    (180, 180, 255),  # H: 연분홍
 ]
-NAMES = ["A", "B", "C"]
+NAMES = ["A", "B", "C", "D", "E", "F", "G", "H"]
 
 
 def load_map(path="map.csv"):
@@ -96,8 +101,9 @@ def draw_base(grid, paths, chargers):
         if (gr, gc) in charger_set:
             continue
         gx, gy = cell_center(gr, gc)
+        name = NAMES[i] if i < len(NAMES) else str(i)
         cv2.rectangle(img, (gx - 18, gy - 18), (gx + 18, gy + 18), COLORS[i % len(COLORS)], 2)
-        cv2.putText(img, f"G{NAMES[i]}", (gx - 14, gy + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, COLORS[i % len(COLORS)], 1)
+        cv2.putText(img, f"G{name}", (gx - 14, gy + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.45, COLORS[i % len(COLORS)], 1)
 
     return img
 
@@ -148,10 +154,13 @@ def render_frame(base, paths, events, status_map, t, alpha):
         else:
             border_color = (255, 255, 255)
 
-        cv2.circle(frame, (cx, cy), 18, color, -1)
-        cv2.circle(frame, (cx, cy), 18, border_color, 2)
-        cv2.putText(frame, NAMES[i], (cx - 6, cy + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-        cv2.putText(frame, f"{bat}%", (cx - 16, cy - 22), cv2.FONT_HERSHEY_SIMPLEX, 0.4, border_color, 1)
+        radius = max(12, CELL // 3 - 2)
+        name = NAMES[i] if i < len(NAMES) else str(i)
+        cv2.circle(frame, (cx, cy), radius, color, -1)
+        cv2.circle(frame, (cx, cy), radius, border_color, 2)
+        cv2.putText(frame, name, (cx - 6, cy + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
+        if i in status_map and status_map[i]:
+            cv2.putText(frame, f"{bat}%", (cx - 16, cy - radius - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4, border_color, 1)
 
     status = f"t={min(t, max_t)}/{max_t}"
     if replan_notice:
@@ -166,7 +175,9 @@ def render_frame(base, paths, events, status_map, t, alpha):
 
 
 def main():
+    global CELL
     grid = load_map()
+    CELL = min(60, 660 // max(len(grid), len(grid[0])))
     paths = load_paths()
     events = load_events()
     chargers = load_chargers()
