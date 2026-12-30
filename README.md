@@ -20,6 +20,9 @@
 ### 작업 할당 및 6건 연속 배달 데모 (`task_allocation.cpp`)
 ![Task Allocation Demo](task_demo.gif)
 
+### A* 경로 + Pure Pursuit 바퀴 제어 연동 (`pure_pursuit_demo.py`)
+![Pure Pursuit Demo](pursuit_demo.gif)
+
 | 테스트 조건 | 작업 완료율 | 충돌 / 데드락 횟수 | 로봇별 스텝 (A / B / C) |
 | --- | --- | --- | --- |
 | 기본 A*만 적용 (제어 없음) | 0% (실패) | 2회 | 9 / 9 / 10 |
@@ -38,6 +41,7 @@
 - `visualize.py` : `OpenCV`를 이용해 로봇 3대의 이동·회피 애니메이션 및 `multi_amr_demo.gif` 생성
 - `analyze.py` : `Pandas`/`Matplotlib`으로 전/후 비교 그래프(`benchmark.png`) 생성
 - `heatmap.py` : `Matplotlib`으로 8대 동시 주행 통행량 및 병목 히트맵(`heatmap.png`) 생성
+- `pure_pursuit_demo.py` : 관제(`A*`) 경로를 `linear, angular` 바퀴 제어(Pure Pursuit)로 추종하는 자율주행 시뮬레이션 및 `pursuit_demo.gif` 생성
 
 ---
 
