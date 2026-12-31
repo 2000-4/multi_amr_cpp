@@ -15,6 +15,13 @@ COLORS = [
 ]
 NAMES = ["A", "B", "C"]
 
+# 로봇별 초기 설정 (임의 시나리오: A=빈차/여유, B=배터리부족, C=짐적재)
+ROBOT_PROFILES = [
+    {"load": "EMPTY", "init_bat": 85},
+    {"load": "EMPTY", "init_bat": 32},
+    {"load": "LOADED", "init_bat": 80},
+]
+
 
 def load_map(path="map.csv"):
     with open(path, newline="") as f:
@@ -38,31 +45,59 @@ def normalize_angle(a):
     return a
 
 
-def simulate_multi_pursuit(all_waypoints):
-    """여러 로봇이 동시에 각자의 A* 경로를 Pure Pursuit으로 추종"""
+def calc_urgency_score(ag):
+    """긴급도 점수 계산 (임의 설정 가중치: 배터리 + 적재 + 남은거리)"""
+    bat = ag["battery"]
+    if bat <= 25:
+        bat_score = 100
+        tag = "LOW_BAT"
+    elif bat <= 45:
+        bat_score = 30
+        tag = ag["load"]
+    else:
+        bat_score = 0
+        tag = ag["load"]
+
+    load_score = 40 if ag["load"] == "LOADED" else 0
+    rem_dist = math.hypot(ag["wps"][-1][0] - ag["r"], ag["wps"][-1][1] - ag["c"])
+    dist_score = max(0, int((15.0 - rem_dist) * 2))
+
+    total = bat_score + load_score + dist_score
+    return total, tag, (bat_score, load_score, dist_score)
+
+
+def simulate_multi_pursuit(all_waypoints, verbose=False):
+    """동적 긴급도 점수 기반 우선순위가 적용된 다중 로봇 Pure Pursuit"""
     dt = 0.1
-    lookahead = 0.85
+    lookahead = 0.45
 
     agents = []
-    for wps in all_waypoints:
+    for i, wps in enumerate(all_waypoints):
+        prof = ROBOT_PROFILES[i % len(ROBOT_PROFILES)]
         r, c = wps[0]
         heading = math.atan2(wps[1][0] - r, wps[1][1] - c) if len(wps) > 1 else 0.0
         agents.append({
+            "id": i,
             "wps": wps,
             "r": r,
             "c": c,
             "heading": heading,
             "wp_idx": 0,
             "done": False,
+            "load": prof["load"],
+            "battery": float(prof["init_bat"]),
         })
 
     timeline = []
-    for _ in range(600):
+    logged_pairs = set()
+
+    for step in range(600):
         frame_states = []
         all_done = True
 
-        # 현재 위치 기준 전방 안전 센서(1.1칸, 정면 ±55도 이내 다른 로봇 감지)
+        scores = [calc_urgency_score(ag) for ag in agents]
         blocked = [False] * len(agents)
+
         for i, ag in enumerate(agents):
             if ag["done"]:
                 continue
@@ -70,21 +105,40 @@ def simulate_multi_pursuit(all_waypoints):
                 if i == j:
                     continue
                 d = math.hypot(other["r"] - ag["r"], other["c"] - ag["c"])
-                if d < 1.1:
+                if d < 1.15:
                     ang_to_other = math.atan2(other["r"] - ag["r"], other["c"] - ag["c"])
                     rel = abs(normalize_angle(ang_to_other - ag["heading"]))
                     if rel < math.radians(55):
-                        # 정면 마주침 교착 방지: 우선순위가 낮은(번호가 큰) 로봇이 정지 양보
                         ang_to_me = math.atan2(ag["r"] - other["r"], ag["c"] - other["c"])
                         other_rel = abs(normalize_angle(ang_to_me - other["heading"]))
-                        if other_rel >= math.radians(55) or i > j or other["done"]:
+                        my_score = scores[i][0]
+                        other_score = scores[j][0]
+
+                        # 상대가 날 못 보거나(뒤따라감), 상대 점수가 더 높거나, 동점일 때 내 번호가 크면 정지 양보
+                        should_yield = (
+                            other["done"]
+                            or other_rel >= math.radians(55)
+                            or my_score < other_score
+                            or (my_score == other_score and i > j)
+                        )
+                        if should_yield:
                             blocked[i] = True
+                            pair_key = (i, j)
+                            if verbose and pair_key not in logged_pairs:
+                                logged_pairs.add(pair_key)
+                                print(
+                                    f"[step {step}] 로봇 {NAMES[i]}(점수 {my_score}, {scores[i][1]}) -> "
+                                    f"로봇 {NAMES[j]}(점수 {other_score}, {scores[j][1]})에게 양보 정지!"
+                                )
                             break
 
         for i, ag in enumerate(agents):
             wps = ag["wps"]
+            score, tag, _ = scores[i]
+            bat_int = int(round(ag["battery"]))
+
             if ag["done"]:
-                frame_states.append((ag["r"], ag["c"], ag["heading"], 0.0, 0.0, wps[-1], True, False))
+                frame_states.append((ag["r"], ag["c"], ag["heading"], 0.0, 0.0, wps[-1], True, False, score, tag, bat_int))
                 continue
 
             while ag["wp_idx"] < len(wps) - 1:
@@ -98,25 +152,26 @@ def simulate_multi_pursuit(all_waypoints):
             dist_goal = math.hypot(wps[-1][0] - ag["r"], wps[-1][1] - ag["c"])
             if dist_goal < 0.25 and ag["wp_idx"] >= len(wps) - 2:
                 ag["done"] = True
-                frame_states.append((ag["r"], ag["c"], ag["heading"], 0.0, 0.0, (tr, tc), True, False))
+                frame_states.append((ag["r"], ag["c"], ag["heading"], 0.0, 0.0, (tr, tc), True, False, score, tag, bat_int))
                 continue
 
             all_done = False
             if blocked[i]:
-                frame_states.append((ag["r"], ag["c"], ag["heading"], 0.0, 0.0, (tr, tc), False, True))
+                frame_states.append((ag["r"], ag["c"], ag["heading"], 0.0, 0.0, (tr, tc), False, True, score, tag, bat_int))
                 continue
 
             desired = math.atan2(tr - ag["r"], tc - ag["c"])
             err = normalize_angle(desired - ag["heading"])
 
-            angular = max(-2.5, min(2.5, 3.0 * err))
-            linear = max(0.8, 2.2 - 0.8 * abs(err))
+            angular = max(-3.5, min(3.5, 4.5 * err))
+            linear = max(0.5, 2.0 - 0.9 * abs(err))
 
-            frame_states.append((ag["r"], ag["c"], ag["heading"], linear, angular, (tr, tc), False, False))
+            frame_states.append((ag["r"], ag["c"], ag["heading"], linear, angular, (tr, tc), False, False, score, tag, bat_int))
 
             ag["heading"] = normalize_angle(ag["heading"] + angular * dt)
             ag["r"] += linear * math.sin(ag["heading"]) * dt
             ag["c"] += linear * math.cos(ag["heading"]) * dt
+            ag["battery"] = max(5.0, ag["battery"] - 0.22)
 
         timeline.append(frame_states)
         if all_done:
@@ -165,7 +220,7 @@ def render_frame(base, trails, states, step, total):
 
     any_stopped = False
     for i, st in enumerate(states):
-        r, c, heading, lin, ang, target, done, is_stopped = st
+        r, c, heading, lin, ang, target, done, is_stopped, score, tag, bat = st
         color = COLORS[i % len(COLORS)]
         name = NAMES[i] if i < len(NAMES) else str(i)
 
@@ -174,7 +229,6 @@ def render_frame(base, trails, states, step, total):
             cv2.circle(frame, (tx, ty), 5, (0, 215, 255), -1)
 
         rx, ry = cell_px(r, c)
-        # 전방 안전 센서 부채꼴 (정지 시 빨강, 주행 시 옅은 회색)
         deg = math.degrees(heading)
         sensor_color = (0, 70, 255) if is_stopped else (90, 95, 105)
         cv2.ellipse(frame, (rx, ry), (int(CELL * 0.9), int(CELL * 0.9)), 0, deg - 55, deg + 55, sensor_color, 2 if is_stopped else 1)
@@ -186,13 +240,16 @@ def render_frame(base, trails, states, step, total):
         hy = int(ry + 21 * math.sin(heading))
         cv2.arrowedLine(frame, (rx, ry), (hx, hy), (0, 255, 255), 2, tipLength=0.35)
         cv2.putText(frame, name, (rx - 6, ry + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+
+        label = f"P:{score}"
         if is_stopped:
             any_stopped = True
-            cv2.putText(frame, "STOP", (rx - 18, ry - 22), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 80, 255), 2)
+            label = "STOP"
+        cv2.putText(frame, label, (rx - 18, ry - 22), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 80, 255) if is_stopped else (220, 220, 220), 1)
 
-    txt = f"3-Robot Pure Pursuit + Sensor  |  step {step}/{total}"
+    txt = f"Dynamic Priority Pure Pursuit  |  step {step}/{total}"
     if any_stopped:
-        txt += "  [SAFETY STOP]"
+        txt += "  [YIELD STOP]"
     cv2.putText(frame, txt, (15, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (0, 120, 255) if any_stopped else (235, 235, 235), 2)
     return frame
 
@@ -200,7 +257,7 @@ def render_frame(base, trails, states, step, total):
 def main():
     grid = load_map()
     all_wps = load_all_paths()
-    timeline = simulate_multi_pursuit(all_wps)
+    timeline = simulate_multi_pursuit(all_wps, verbose=True)
     base = draw_base(grid, all_wps)
     num_robots = len(all_wps)
 
@@ -208,7 +265,7 @@ def main():
         trails = [[(st[i][0], st[i][1]) for st in timeline] for i in range(num_robots)]
         frame = render_frame(base, trails, timeline[-1], len(timeline) - 1, len(timeline) - 1)
         cv2.imwrite("pursuit_preview.png", frame)
-        print(f"3대 Pure Pursuit 완료! 총 {len(timeline)} 스텝")
+        print(f"동적 우선순위 Pure Pursuit 완료! 총 {len(timeline)} 스텝")
         return
 
     if "gif" in sys.argv[1:]:
@@ -232,7 +289,7 @@ def main():
             for i in range(num_robots):
                 trails[i].append((states[i][0], states[i][1]))
             frame = render_frame(base, trails, states, idx, len(timeline) - 1)
-            cv2.imshow("3-Robot Pure Pursuit", frame)
+            cv2.imshow("Dynamic Priority Pure Pursuit", frame)
             if cv2.waitKey(75) & 0xFF == ord("q"):
                 quit_flag = True
                 break
